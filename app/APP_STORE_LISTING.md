@@ -51,9 +51,11 @@ art,gallery,galleries,NYC,New York,exhibitions,openings,Chelsea,Tribeca,museum,w
 
 Choose **"No, we do not collect data from this app."** The label shows **Data Not Collected**.
 The app has no accounts, analytics or ads, and Favorites are stored only on the device.
+Location (Near me) is used only on the device and never sent off it, so under Apple's rules it isn't "collected" and the label stays **Data Not Collected**.
 
 ## Notes for App Review
 
 Art Loop Walk is a curated guide to NYC art galleries. It works without signing in.
 Open any neighborhood to see galleries with current exhibitions and openings, tap the star to save Favorites (Favorites tab), and use "Make your own loop" to build a walking route that opens in Google Maps.
+Location is requested only when the user taps "Near me" on the map; it places a pin for the user and lists the closest galleries. It isn't stored or transmitted.
 Listings are refreshed from our published data so exhibition information stays current.

@@ -256,6 +256,54 @@
   }
   @media (max-width:600px){ #map{height:300px;} }
 
+  /* Near me: the visitor's own pin and the closest galleries */
+  .near-btn{
+    display:flex; align-items:center; gap:6px;
+    font:600 13.3px/1 'Work Sans', sans-serif;
+    color:var(--ink); background:#fff;
+    border:2px solid rgba(0,0,0,.2); background-clip:padding-box;
+    border-radius:var(--r-sm,12px);
+    padding:8px 11px; cursor:pointer;
+  }
+  .near-btn:hover{background:#F4FBF2;}
+  .near-btn.on{color:#fff; background:var(--teal-deep); border-color:var(--teal-deep);}
+  .near-btn.busy{opacity:.7; cursor:progress;}
+  .near-btn svg{width:15px; height:15px; flex:none;}
+  .you-dot{position:relative; width:18px; height:18px;}
+  .you-dot::before{
+    content:''; position:absolute; inset:0; border-radius:50%;
+    background:#2F6FDE; border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.45);
+  }
+  .you-dot::after{
+    content:''; position:absolute; inset:-9px; border-radius:50%;
+    background:rgba(47,111,222,.28); animation:you-pulse 2.2s ease-out infinite;
+  }
+  @keyframes you-pulse{ from{transform:scale(.4); opacity:1;} to{transform:scale(1.4); opacity:0;} }
+  @media (prefers-reduced-motion:reduce){ .you-dot::after{animation:none; opacity:.5;} }
+  .near-me{
+    background:var(--card); border:1px solid var(--rule); border-radius:var(--r-md,18px);
+    padding:14px 16px 10px; margin:-4px 0 18px;
+  }
+  .near-me[hidden]{display:none;}
+  .near-head{display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:6px;}
+  .near-title{
+    font-family:'Archivo','Helvetica Neue',Helvetica,Arial,sans-serif; font-weight:700;
+    font-stretch:112%; font-variation-settings:"wdth" 112; font-size:15.3px; margin:0;
+  }
+  .near-close{background:none; border:none; padding:4px 0; font:500 13.3px 'Work Sans',sans-serif; color:var(--ink-soft); cursor:pointer; text-decoration:underline;}
+  .near-msg{font-size:14.3px; color:var(--ink-soft); margin:2px 0 6px;}
+  .near-list{list-style:none; margin:0; padding:0;}
+  .near-list li + li{border-top:1px solid var(--rule);}
+  .near-item{
+    display:grid; grid-template-columns:1fr auto; gap:2px 12px; width:100%;
+    text-align:left; background:none; border:none; padding:9px 0; cursor:pointer;
+    font:inherit; color:inherit;
+  }
+  .near-item:hover .near-name{text-decoration:underline;}
+  .near-name{font-weight:600; font-size:15.3px;}
+  .near-dist{font-size:13.3px; color:var(--ink); white-space:nowrap; text-align:right;}
+  .near-sub{font-size:13.3px; color:var(--ink-soft); grid-column:1 / -1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+
   #loop-cta, #loop-report{
     display:none !important;
   }
@@ -909,6 +957,8 @@ Lil' Deb's Oasis — 90 Seneca St, Hudson, NY #dinner #favorite | tasting menu, 
 
     <div id="map"></div>
 
+    <section class="near-me" id="near-me" aria-live="polite" hidden></section>
+
     <div class="loop-cta" id="loop-cta"></div>
 
     <div class="loop-report" id="loop-report"></div>
@@ -1045,7 +1095,159 @@ function initMap(){
     maxZoom:19
   }).addTo(map);
   markersLayer = L.layerGroup().addTo(map);
+  userLayer = L.layerGroup().addTo(map);
+  addNearMeControl();
 }
+
+/* ---------- Near me ----------
+   Shows the visitor's position as a pin and lists the closest galleries.
+   The position is used only in this browser/app; it is never stored or sent anywhere. */
+let userLayer = null, userPos = null, userWatch = null, nearListPos = null;
+const NEAR_COUNT = 6;
+const PIN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 1.5v3.5M12 19v3.5M1.5 12H5M19 12h3.5"/></svg>';
+
+function addNearMeControl(){
+  const Ctl = L.Control.extend({
+    options:{ position:'topright' },
+    onAdd(){
+      const b = L.DomUtil.create('button', 'near-btn');
+      b.type = 'button'; b.id = 'near-btn';
+      b.innerHTML = PIN_SVG + '<span>Near me</span>';
+      b.setAttribute('aria-label', 'Show galleries near me');
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b, 'click', e => { L.DomEvent.preventDefault(e); nearMeClicked(); });
+      return b;
+    }
+  });
+  map.addControl(new Ctl());
+}
+
+function milesBetween(a, b){
+  const R = 3958.8, rad = x => x * Math.PI / 180;
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const s = Math.sin(dLat/2)**2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+function distanceLabel(mi){
+  // straight-line distance; city blocks make the real walk ~20% longer, at about 3 mph
+  const mins = Math.max(1, Math.round(mi * 1.2 * 20));
+  const d = mi < 0.1 ? '<0.1 mi' : (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi';
+  return mins <= 60 ? `${d} · ${mins} min walk` : d;
+}
+
+function nearestPlaces(pos, n){
+  return state.places
+    .filter(p => p.lat != null && p.lon != null)
+    .map(p => ({ p, mi: milesBetween(pos, { lat:p.lat, lon:p.lon }) }))
+    .sort((a, b) => a.mi - b.mi)
+    .slice(0, n);
+}
+
+function setNearBtn(mode){
+  const b = document.getElementById('near-btn'); if (!b) return;
+  b.classList.toggle('on', mode === 'on');
+  b.classList.toggle('busy', mode === 'busy');
+  b.querySelector('span').textContent = mode === 'busy' ? 'Locating…' : 'Near me';
+}
+
+function nearPanel(html){
+  const el = document.getElementById('near-me');
+  el.innerHTML = html; el.hidden = !html;
+}
+
+function nearMeClicked(){
+  if (userPos){ fitNear(true); return; }
+  if (!('geolocation' in navigator)){
+    nearPanel(`<p class="near-msg">This browser can't share your location.</p>`);
+    return;
+  }
+  setNearBtn('busy');
+  window.alwTrack && alwTrack('near_me_used');
+  let first = true;
+  const ok = pos => {
+    userPos = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy };
+    drawUser();
+    if (first){ first = false; setNearBtn('on'); renderNearList(true); fitNear(false); }
+    else if (!nearListPos || milesBetween(nearListPos, userPos) > 0.03) renderNearList(false);
+  };
+  const fail = err => {
+    if (!first) return; // keep the last good position while walking
+    setNearBtn('off');
+    stopNearMe(false);
+    const msg = err && err.code === 1
+      ? `Location is turned off for Art Loop Walk. Allow location access in your settings to see the galleries closest to you.`
+      : `Couldn't find your location just now. Try again in a moment.`;
+    nearPanel(`<div class="near-head"><p class="near-title">Galleries near you</p><button class="near-close" type="button" data-near-close>Close</button></div><p class="near-msg">${msg}</p>`);
+  };
+  userWatch = navigator.geolocation.watchPosition(ok, fail, { enableHighAccuracy:true, timeout:15000, maximumAge:30000 });
+}
+
+function drawUser(){
+  userLayer.clearLayers();
+  if (!userPos) return;
+  if (userPos.acc && userPos.acc < 800){
+    L.circle([userPos.lat, userPos.lon], { radius:userPos.acc, color:'#2F6FDE', weight:1, opacity:.35, fillOpacity:.08, interactive:false }).addTo(userLayer);
+  }
+  L.marker([userPos.lat, userPos.lon], {
+    icon: L.divIcon({ className:'', html:'<div class="you-dot"></div>', iconSize:[18,18], iconAnchor:[9,9] }),
+    zIndexOffset:1000, keyboard:false, title:'You are here'
+  }).bindPopup('<strong>You are here</strong>').addTo(userLayer);
+}
+
+function fitNear(nearestOnly){
+  if (!userPos) return;
+  const near = nearestPlaces(userPos, nearestOnly ? 3 : NEAR_COUNT);
+  if (!near.length) return;
+  if (near[0].mi > 30){ // far from NYC: show the galleries, not a map of the world
+    map.fitBounds(near.map(x => [x.p.lat, x.p.lon]), { padding:[30,30], maxZoom:14 });
+    return;
+  }
+  const pts = [[userPos.lat, userPos.lon], ...near.map(x => [x.p.lat, x.p.lon])];
+  map.fitBounds(pts, { padding:[36,36], maxZoom:16 });
+}
+
+function renderNearList(scroll){
+  if (!userPos) return;
+  nearListPos = { lat:userPos.lat, lon:userPos.lon };
+  const near = nearestPlaces(userPos, NEAR_COUNT);
+  const far = near.length && near[0].mi > 30;
+  const items = near.map((x, i) => {
+    const tag = primaryTag(x.p);
+    const sub = [tag ? neighborhoodName(tag) : '', x.p.address || ''].filter(Boolean).join(' · ');
+    return `<li><button class="near-item" type="button" data-near="${i}">
+      <span class="near-name">${escapeHtml(x.p.name)}</span>
+      <span class="near-dist">${distanceLabel(x.mi)}</span>
+      <span class="near-sub">${escapeHtml(sub)}</span></button></li>`;
+  }).join('');
+  nearPanel(`<div class="near-head"><p class="near-title">Galleries near you</p><button class="near-close" type="button" data-near-close>Hide</button></div>`
+    + (far ? `<p class="near-msg">You're about ${Math.round(near[0].mi)} miles from the nearest gallery in the guide. Here are the closest ones.</p>` : '')
+    + `<ol class="near-list">${items}</ol>`);
+  const panel = document.getElementById('near-me');
+  panel._near = near;
+  if (scroll && panel.getBoundingClientRect().top > window.innerHeight - 80){
+    panel.scrollIntoView({ behavior:'smooth', block:'nearest' });
+  }
+}
+
+function stopNearMe(clearPanel = true){
+  if (userWatch != null) navigator.geolocation.clearWatch(userWatch);
+  userWatch = null; userPos = null; nearListPos = null;
+  if (userLayer) userLayer.clearLayers();
+  setNearBtn('off');
+  if (clearPanel) nearPanel('');
+}
+
+document.addEventListener('click', e => {
+  const panel = document.getElementById('near-me');
+  if (!panel || !panel.contains(e.target)) return;
+  if (e.target.closest('[data-near-close]')){ stopNearMe(true); return; }
+  const b = e.target.closest('[data-near]');
+  if (b && panel._near){
+    const x = panel._near[+b.dataset.near];
+    if (x){ jumpToPlace(x.p, 'near_me'); }
+  }
+});
 
 function makeIcon(color){
   return L.divIcon({
@@ -1323,7 +1525,7 @@ document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeCalMe
 window.addEventListener('scroll', () => { if (!document.getElementById('cal-menu').hidden) closeCalMenu(); }, { passive: true });
 
 function placeDomId(p){ return 'place-' + String(p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'); }
-function jumpToPlace(p){
+function jumpToPlace(p, source){
   if (currentTab !== 'featured') switchTab('featured');
   let el = document.getElementById(placeDomId(p));
   if (!el && searchQuery.trim()){
@@ -1340,7 +1542,7 @@ function jumpToPlace(p){
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1600);
-  window.alwTrack && alwTrack('opening_strip_clicked', { gallery: p.name });
+  window.alwTrack && alwTrack(source === 'near_me' ? 'near_me_gallery_clicked' : 'opening_strip_clicked', { gallery: p.name });
 }
 
 let stripSignature = '';
