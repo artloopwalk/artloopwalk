@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>if (location.protocol === 'http:' && /(^|\.)artloopwalk\.(com|github\.io)$/.test(location.hostname)) location.replace('https://' + location.host + location.pathname + location.search + location.hash);</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Art Loop Walk</title>
@@ -269,14 +270,17 @@
   .near-btn.on{color:#fff; background:var(--teal-deep); border-color:var(--teal-deep);}
   .near-btn.busy{opacity:.7; cursor:progress;}
   .near-btn svg{width:15px; height:15px; flex:none;}
-  .you-dot{position:relative; width:18px; height:18px;}
-  .you-dot::before{
-    content:''; position:absolute; inset:0; border-radius:50%;
-    background:#2F6FDE; border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.45);
+  .you-dot{
+    position:relative; width:36px; height:36px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:30px; line-height:1;
+    font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif;
+    filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));
   }
+  .you-dot span{position:relative; z-index:1;}
   .you-dot::after{
-    content:''; position:absolute; inset:-9px; border-radius:50%;
-    background:rgba(47,111,222,.28); animation:you-pulse 2.2s ease-out infinite;
+    content:''; position:absolute; inset:-8px; border-radius:50%;
+    background:rgba(242,196,48,.45); animation:you-pulse 2.2s ease-out infinite;
   }
   @keyframes you-pulse{ from{transform:scale(.4); opacity:1;} to{transform:scale(1.4); opacity:0;} }
   @media (prefers-reduced-motion:reduce){ .you-dot::after{animation:none; opacity:.5;} }
@@ -1097,6 +1101,7 @@ function initMap(){
   markersLayer = L.layerGroup().addTo(map);
   userLayer = L.layerGroup().addTo(map);
   addNearMeControl();
+  setTimeout(autoNearMe, 600);
 }
 
 /* ---------- Near me ----------
@@ -1149,6 +1154,7 @@ function setNearBtn(mode){
   b.classList.toggle('on', mode === 'on');
   b.classList.toggle('busy', mode === 'busy');
   b.querySelector('span').textContent = mode === 'busy' ? 'Locating…' : 'Near me';
+  if (mode === 'off' && userWatch == null) b.classList.remove('on');
 }
 
 function nearPanel(html){
@@ -1156,10 +1162,20 @@ function nearPanel(html){
   el.innerHTML = html; el.hidden = !html;
 }
 
+function nearMessage(msg){
+  nearPanel(`<div class="near-head"><p class="near-title">Galleries near you</p><button class="near-close" type="button" data-near-close>Close</button></div><p class="near-msg">${msg}</p>`);
+}
+
 function nearMeClicked(){
   if (userPos){ fitNear(true); return; }
+  if (userWatch != null) return; // already looking
+  const inFrame = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
   if (!('geolocation' in navigator)){
-    nearPanel(`<p class="near-msg">This browser can't share your location.</p>`);
+    nearMessage(`This browser can't share your location.`);
+    return;
+  }
+  if (!window.isSecureContext){
+    nearMessage(`Your location can only be shared over a secure connection. Open <a href="https://artloopwalk.com">https://artloopwalk.com</a> and tap Near me again.`);
     return;
   }
   setNearBtn('busy');
@@ -1176,21 +1192,32 @@ function nearMeClicked(){
     setNearBtn('off');
     stopNearMe(false);
     const msg = err && err.code === 1
-      ? `Location is turned off for Art Loop Walk. Allow location access in your settings to see the galleries closest to you.`
-      : `Couldn't find your location just now. Try again in a moment.`;
-    nearPanel(`<div class="near-head"><p class="near-title">Galleries near you</p><button class="near-close" type="button" data-near-close>Close</button></div><p class="near-msg">${msg}</p>`);
+      ? (inFrame
+          ? `Location isn't available in this preview. Open <a href="https://artloopwalk.com" target="_blank" rel="noopener">artloopwalk.com</a> in your browser and tap Near me.`
+          : `Location is turned off for this site. On iPhone, go to Settings → Privacy &amp; Security → Location Services → Safari Websites (or Art Loop Walk) and choose “While Using”, then tap Near me again.`)
+      : `Couldn't find your location just now. Make sure Location Services is on and try again.`;
+    nearMessage(msg);
   };
   userWatch = navigator.geolocation.watchPosition(ok, fail, { enableHighAccuracy:true, timeout:15000, maximumAge:30000 });
+}
+
+// If the visitor already allowed location on an earlier visit, show their pin right away.
+async function autoNearMe(){
+  try {
+    if (!navigator.permissions || !window.isSecureContext) return;
+    const st = await navigator.permissions.query({ name:'geolocation' });
+    if (st.state === 'granted' && !userPos && userWatch == null) nearMeClicked();
+  } catch (e) {}
 }
 
 function drawUser(){
   userLayer.clearLayers();
   if (!userPos) return;
   if (userPos.acc && userPos.acc < 800){
-    L.circle([userPos.lat, userPos.lon], { radius:userPos.acc, color:'#2F6FDE', weight:1, opacity:.35, fillOpacity:.08, interactive:false }).addTo(userLayer);
+    L.circle([userPos.lat, userPos.lon], { radius:userPos.acc, color:'#C99A12', weight:1, opacity:.45, fillOpacity:.10, interactive:false }).addTo(userLayer);
   }
   L.marker([userPos.lat, userPos.lon], {
-    icon: L.divIcon({ className:'', html:'<div class="you-dot"></div>', iconSize:[18,18], iconAnchor:[9,9] }),
+    icon: L.divIcon({ className:'', html:'<div class="you-dot" role="img" aria-label="You are here"><span>\u{1F9D0}</span></div>', iconSize:[36,36], iconAnchor:[18,18] }),
     zIndexOffset:1000, keyboard:false, title:'You are here'
   }).bindPopup('<strong>You are here</strong>').addTo(userLayer);
 }
